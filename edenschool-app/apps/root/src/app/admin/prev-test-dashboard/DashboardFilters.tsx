@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 
-const FIXED_SECTIONS = ['국어', '문학', '문법', '독서', '화작', '모고', '수능특강', '언매'];
+// 검색 시 별칭('화법과언어' → '화언' 포함)은 lib/prev-test-search.ts의 SECTION_ALIASES 참고
+const FIXED_SECTIONS = ['국어', '문학', '문법', '독서', '화작', '모고', '수능특강', '언매', '화법과언어'];
 
 interface Props {
   years: number[];

@@ -39,6 +39,11 @@ export interface PrevTestSearchResult {
   years: number[];
 }
 
+/** 과목 필터 별칭: 키를 선택하면 값의 모든 표기를 LIKE로 검색 */
+const SECTION_ALIASES: Record<string, string[]> = {
+  화법과언어: ['화법과언어', '화언'],
+};
+
 export async function searchPrevTests(params: PrevTestSearchParams): Promise<PrevTestSearchResult> {
   const region = params.region || '부천';
   const selectedYears = params.year?.split(',').filter(Boolean) || [];
@@ -62,9 +67,11 @@ export async function searchPrevTests(params: PrevTestSearchParams): Promise<Pre
     queryParams.push(...selectedYears.map(Number));
   }
   if (selectedSections.length > 0) {
-    const likeConds = selectedSections.map(() => 'ptm.section LIKE ?');
+    // 체크박스 하나가 여러 표기를 포괄하도록 별칭 확장 (예: 화법과언어 ↔ 화언)
+    const terms = selectedSections.flatMap((s) => SECTION_ALIASES[s] ?? [s]);
+    const likeConds = terms.map(() => 'ptm.section LIKE ?');
     query += ` AND (${likeConds.join(' OR ')})`;
-    queryParams.push(...selectedSections.map((s) => `%${s}%`));
+    queryParams.push(...terms.map((s) => `%${s}%`));
   }
   if (selectedPublishers.length > 0) {
     query += ` AND ptm.publisher IN (${selectedPublishers.map(() => '?').join(',')})`;
