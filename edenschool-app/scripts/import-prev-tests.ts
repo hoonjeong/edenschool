@@ -484,42 +484,62 @@ async function main() {
     );
   }
 
+  // ── 중복 방지: DB에 이미 등록된 파일명(부천 지역) 조회 후 건너뛰기 ──
+  const skipDup = !process.argv.includes('--allow-duplicates'); // 기본 켜짐
+  const REGION = '부천';
+  let pool: ReturnType<typeof mysql.createPool> | null = null;
+  const existing = new Set<string>();
+
+  if (process.env.DB_HOST) {
+    pool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT) || 3306,
+      database: process.env.DB_NAME || 'edenschool',
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      charset: 'utf8',
+      waitForConnections: true,
+      connectionLimit: 5,
+    });
+    if (skipDup) {
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT fi.file_name FROM prev_test_file_info fi JOIN prev_test_meta_info mi ON fi.info_id=mi.id WHERE mi.region=?`,
+        [REGION]
+      );
+      for (const r of rows) existing.add(r.file_name);
+    }
+  }
+
+  const toInsert = skipDup ? parsed.filter((p) => !existing.has(p.fileName)) : parsed;
+  const skipped = parsed.length - toInsert.length;
+
+  console.log(`\n[중복 방지] ${skipDup ? '켜짐 (--allow-duplicates 로 해제)' : '꺼짐'}`);
+  console.log(`  기존 등록(${REGION}): ${existing.size}건 | 신규 등록 대상: ${toInsert.length}건 | 중복 건너뜀: ${skipped}건`);
+
   if (isDryRun) {
-    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-prev-tests.ts`);
+    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-prev-tests.ts "<폴더>"`);
+    if (pool) await pool.end();
     process.exit(0);
   }
 
-  // ── 실제 DB 등록 ──
-  const pool = mysql.createPool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 3306,
-    database: process.env.DB_NAME || 'edenschool',
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    charset: 'utf8',
-    waitForConnections: true,
-    connectionLimit: 5,
-  });
+  if (!pool) {
+    console.error('\nDB 접속 정보가 없습니다. --env-file=apps/root/.env 를 붙여 실행하세요.');
+    process.exit(1);
+  }
 
-  // 기존 데이터 수 확인
-  const [countRows] = await pool.query<mysql.RowDataPacket[]>(
-    'SELECT COUNT(*) as cnt FROM prev_test_meta_info'
-  );
-  console.log(`\n기존 DB 레코드: ${countRows[0].cnt}개`);
   console.log(`등록 시작...\n`);
-
   let success = 0;
   let failed = 0;
 
-  for (let i = 0; i < parsed.length; i++) {
-    const p = parsed[i];
+  for (let i = 0; i < toInsert.length; i++) {
+    const p = toInsert[i];
     try {
       // meta 정보 INSERT
       const [metaResult] = await pool.query<ResultSetHeader>(
         `INSERT INTO prev_test_meta_info
           (region, school_type, school_name, year, grade, term, test_type, section, publisher, file_type, insert_time)
          VALUES (?,?,?,?,?,?,?,?,?,?,now())`,
-        [p.region, '', p.schoolName, p.year, p.grade, p.term, p.testType, p.section, p.publisher, p.fileType]
+        [p.region, '', p.schoolName, p.year || 0, p.grade || 0, p.term || 0, p.testType || 0, p.section, p.publisher, p.fileType]
       );
       const metaId = metaResult.insertId;
 
@@ -529,10 +549,11 @@ async function main() {
         `INSERT INTO prev_test_file_info (info_id, content, file_name, insert_time) VALUES (?,?,?,now())`,
         [metaId, content, p.fileName]
       );
+      existing.add(p.fileName); // 이번 실행 내 중복도 방지
 
       success++;
-      if ((i + 1) % 50 === 0 || i === parsed.length - 1) {
-        console.log(`진행: ${i + 1}/${parsed.length} (성공: ${success}, 실패: ${failed})`);
+      if ((i + 1) % 50 === 0 || i === toInsert.length - 1) {
+        console.log(`진행: ${i + 1}/${toInsert.length} (성공: ${success}, 실패: ${failed})`);
       }
     } catch (err: any) {
       failed++;
@@ -541,7 +562,7 @@ async function main() {
   }
 
   console.log(`\n=== 완료 ===`);
-  console.log(`성공: ${success}개, 실패: ${failed}개`);
+  console.log(`성공: ${success}개, 실패: ${failed}개, 중복 건너뜀: ${skipped}개`);
 
   await pool.end();
   process.exit(0);

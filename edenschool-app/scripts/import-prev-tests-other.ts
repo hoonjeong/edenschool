@@ -48,7 +48,8 @@ function parseFile(filePath: string): ParsedInfo {
   const fileName = path.basename(filePath);
   const ext = path.extname(fileName).toLowerCase();
   const fileType = ext === '.pdf' ? 'PDF' : 'HWP';
-  const baseName = fileName.replace(/\.\w+$/, '');
+  // 파싱용 정규화(저장되는 fileName은 원본 유지): '힉기' 오타 → '학기'
+  const baseName = fileName.replace(/\.\w+$/, '').replace(/힉기/g, '학기');
 
   let schoolName = '';
   let grade = '';
@@ -566,6 +567,40 @@ async function main() {
 
   const parsed = files.map(parseFile);
 
+  // 연도 없는 파일 + --default-year=YYYY 지정 시 연도 보충
+  const defaultYearArg = process.argv.find((a) => a.startsWith('--default-year='));
+  if (defaultYearArg) {
+    for (const p of parsed) if (!p.year && p.schoolName) p.year = defaultYearArg.split('=')[1];
+  }
+
+  // 학교명 뒤에 과목명이 붙은 경우('광휘고 문학') 첫 토큰(…고)만 사용
+  for (const p of parsed) {
+    const firstTok = p.schoolName.split(/\s+/)[0];
+    if (firstTok !== p.schoolName && /고$/.test(firstTok)) p.schoolName = firstTok;
+  }
+
+  // ── 지역 분리: --bucheon-schools=중원고,중흥고,... 지정 시 해당 학교는 region='부천' ──
+  const bucheonArg = process.argv.find((a) => a.startsWith('--bucheon-schools='));
+  const bucheonSchools = new Set(
+    (bucheonArg ? bucheonArg.split('=')[1] : '').split(',').map((s) => s.trim()).filter(Boolean)
+  );
+  if (bucheonSchools.size > 0) {
+    for (const p of parsed) if (bucheonSchools.has(p.schoolName)) p.region = '부천';
+    const cnt = parsed.filter((p) => p.region === '부천').length;
+    console.log(`[지역 분리] 부천 학교 ${bucheonSchools.size}개 지정 → 부천 ${cnt}건 / 타지역 ${parsed.length - cnt}건\n`);
+  }
+
+  // ── 전체 파싱 결과 덤프: --dump=<경로.tsv> ──
+  const dumpArg = process.argv.find((a) => a.startsWith('--dump='));
+  if (dumpArg) {
+    const header = ['region', 'school', 'year', 'grade', 'term', 'test_type', 'publisher', 'section', 'file_type', 'file_name'];
+    const lines = parsed.map((p) =>
+      [p.region, p.schoolName, p.year, p.grade, p.term, p.testType, p.publisher, p.section, p.fileType, p.fileName].join('\t')
+    );
+    fs.writeFileSync(dumpArg.slice('--dump='.length), '﻿' + [header.join('\t'), ...lines].join('\n'), 'utf8');
+    console.log(`[덤프] ${dumpArg.slice('--dump='.length)} 저장\n`);
+  }
+
   // ── 통계 ──
   const withYear = parsed.filter((p) => p.year);
   const withPublisher = parsed.filter((p) => p.publisher);
@@ -610,34 +645,57 @@ async function main() {
     );
   }
 
+  // ── 중복 방지: DB에 이미 등록된 파일명(타지역) 조회 후 건너뛰기 ──
+  const skipDup = !process.argv.includes('--allow-duplicates'); // 기본 켜짐
+  const REGION = '타지역';
+  let pool: ReturnType<typeof mysql.createPool> | null = null;
+  const existing = new Set<string>();
+
+  if (process.env.DB_HOST) {
+    pool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT) || 3306,
+      database: process.env.DB_NAME || 'edenschool',
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      charset: 'utf8',
+      waitForConnections: true,
+      connectionLimit: 5,
+    });
+    if (skipDup) {
+      // 지역 분리 모드면 부천+타지역 모두에서 중복 확인
+      const regions = bucheonSchools.size > 0 ? ['부천', REGION] : [REGION];
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT fi.file_name FROM prev_test_file_info fi JOIN prev_test_meta_info mi ON fi.info_id=mi.id WHERE mi.region IN (?)`,
+        [regions]
+      );
+      for (const r of rows) existing.add(r.file_name);
+    }
+  }
+
+  const toInsert = skipDup ? parsed.filter((p) => !existing.has(p.fileName)) : parsed;
+  const skipped = parsed.length - toInsert.length;
+
+  console.log(`\n[중복 방지] ${skipDup ? '켜짐 (--allow-duplicates 로 해제)' : '꺼짐'}`);
+  console.log(`  기존 등록(${REGION}): ${existing.size}건 | 신규 등록 대상: ${toInsert.length}건 | 중복 건너뜀: ${skipped}건`);
+
   if (isDryRun) {
-    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-prev-tests-other.ts`);
+    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-prev-tests-other.ts "<폴더>"`);
+    if (pool) await pool.end();
     process.exit(0);
   }
 
-  // ── 실제 DB 등록 ──
-  const pool = mysql.createPool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 3306,
-    database: process.env.DB_NAME || 'edenschool',
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    charset: 'utf8',
-    waitForConnections: true,
-    connectionLimit: 5,
-  });
+  if (!pool) {
+    console.error('\nDB 접속 정보가 없습니다. --env-file=apps/root/.env 를 붙여 실행하세요.');
+    process.exit(1);
+  }
 
-  const [countRows] = await pool.query<mysql.RowDataPacket[]>(
-    'SELECT COUNT(*) as cnt FROM prev_test_meta_info'
-  );
-  console.log(`\n기존 DB 레코드: ${countRows[0].cnt}개`);
   console.log(`등록 시작...\n`);
-
   let success = 0;
   let failed = 0;
 
-  for (let i = 0; i < parsed.length; i++) {
-    const p = parsed[i];
+  for (let i = 0; i < toInsert.length; i++) {
+    const p = toInsert[i];
     try {
       const [metaResult] = await pool.query<ResultSetHeader>(
         `INSERT INTO prev_test_meta_info
@@ -652,10 +710,11 @@ async function main() {
         `INSERT INTO prev_test_file_info (info_id, content, file_name, insert_time) VALUES (?,?,?,now())`,
         [metaId, content, p.fileName]
       );
+      existing.add(p.fileName); // 이번 실행 내 중복도 방지
 
       success++;
-      if ((i + 1) % 100 === 0 || i === parsed.length - 1) {
-        console.log(`진행: ${i + 1}/${parsed.length} (성공: ${success}, 실패: ${failed})`);
+      if ((i + 1) % 100 === 0 || i === toInsert.length - 1) {
+        console.log(`진행: ${i + 1}/${toInsert.length} (성공: ${success}, 실패: ${failed})`);
       }
     } catch (err: any) {
       failed++;
@@ -664,7 +723,7 @@ async function main() {
   }
 
   console.log(`\n=== 완료 ===`);
-  console.log(`성공: ${success}개, 실패: ${failed}개`);
+  console.log(`성공: ${success}개, 실패: ${failed}개, 중복 건너뜀: ${skipped}개`);
 
   await pool.end();
   process.exit(0);

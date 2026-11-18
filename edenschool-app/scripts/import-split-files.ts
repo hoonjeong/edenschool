@@ -112,7 +112,8 @@ function parseFile(filePath: string): ParsedInfo {
 
   const ext = path.extname(fileName).toLowerCase();
   const fileType = ext === '.pdf' ? 'PDF' : 'HWP';
-  const baseName = fileName.replace(/\.\w+$/, '');
+  // 파싱용 정규화(저장되는 fileName은 원본 유지): '힉기' 오타 → '학기'
+  const baseName = fileName.replace(/\.\w+$/, '').replace(/힉기/g, '학기');
 
   let grade = folderGrade;
   let subject = folderSubject;
@@ -160,10 +161,13 @@ function parseFile(filePath: string): ParsedInfo {
 
   // 패턴: 학교명NN년N학기중간/기말(N)(출제자)
   const mainMatch = afterBracket.match(
-    /^(.+?)(\d{2,4})\s*년\s*(\d)\s*학기\s*(중간|기말)/
+    /^(.+?)(\d{2,4})\s*년도?\s*(\d)\s*학기\s*(중간|기말)/
   );
   if (mainMatch) {
     let parsedSchool = mainMatch[1].trim();
+    // '광휘고 문학 26년...'처럼 학교명 뒤에 과목명이 붙은 경우 첫 토큰(…고)만 사용
+    const firstTok = parsedSchool.split(/\s+/)[0];
+    if (firstTok !== parsedSchool && /고$/.test(firstTok)) parsedSchool = firstTok;
     // 학교명 끝에 붙은 학년 숫자 분리
     const gradeInName = parsedSchool.match(/^(.*[가-힣])(\d)$/);
     if (gradeInName) {
@@ -176,6 +180,18 @@ function parseFile(filePath: string): ParsedInfo {
     year = y;
     term = parseInt(mainMatch[3]);
     testType = mainMatch[4] === '중간' ? 1 : 2;
+  }
+
+  // 연도 없는 파일명(학교N학기중간/기말) + --default-year=YYYY 지정 시 연도 보충
+  const defaultYearArg = process.argv.find((a) => a.startsWith('--default-year='));
+  if (!mainMatch && defaultYearArg) {
+    const noYear = afterBracket.match(/^(.+?[가-힣])\s*(\d)\s*학기\s*(중간|기말)/);
+    if (noYear) {
+      schoolName = noYear[1].trim();
+      year = parseInt(defaultYearArg.split('=')[1]);
+      term = parseInt(noYear[2]);
+      testType = noYear[3] === '중간' ? 1 : 2;
+    }
   }
 
   // 대괄호가 없는 파일의 추가 파싱 시도
@@ -220,6 +236,17 @@ async function main() {
   console.log(`총 파일 수: ${files.length}개\n`);
 
   const parsed = files.map(parseFile);
+
+  // ── 전체 파싱 결과 덤프: --dump=<경로.tsv> ──
+  const dumpArg = process.argv.find((a) => a.startsWith('--dump='));
+  if (dumpArg) {
+    const header = ['grade', 'subject', 'publisher', 'search_keyword', 'school', 'year', 'term', 'test_type', 'file_type', 'rel_path'];
+    const lines = parsed.map((p) =>
+      [p.grade, p.subject, p.publisher, p.searchKeyword, p.schoolName, p.year, p.term, p.testType, p.fileType, path.relative(BASE_DIR, p.filePath)].join('\t')
+    );
+    fs.writeFileSync(dumpArg.slice('--dump='.length), '﻿' + [header.join('\t'), ...lines].join('\n'), 'utf8');
+    console.log(`[덤프] ${dumpArg.slice('--dump='.length)} 저장\n`);
+  }
 
   // ── 통계 ──
   const withKeyword = parsed.filter((p) => p.searchKeyword);
@@ -276,35 +303,53 @@ async function main() {
     );
   }
 
+  // ── 중복 방지: DB에 이미 등록된 파일명 조회 후 건너뛰기 ──
+  const skipDup = !process.argv.includes('--allow-duplicates'); // 기본 켜짐
+  let pool: ReturnType<typeof mysql.createPool> | null = null;
+  const existing = new Set<string>();
+
+  if (process.env.DB_HOST) {
+    pool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT) || 3306,
+      database: process.env.DB_NAME || 'edenschool',
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      charset: 'utf8',
+      waitForConnections: true,
+      connectionLimit: 5,
+    });
+    if (skipDup) {
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT file_name FROM split_file_content`
+      );
+      for (const r of rows) existing.add(r.file_name);
+    }
+  }
+
+  const toInsert = skipDup ? parsed.filter((p) => !existing.has(p.fileName)) : parsed;
+  const skipped = parsed.length - toInsert.length;
+
+  console.log(`\n[중복 방지] ${skipDup ? '켜짐 (--allow-duplicates 로 해제)' : '꺼짐'}`);
+  console.log(`  기존 등록: ${existing.size}건 | 신규 등록 대상: ${toInsert.length}건 | 중복 건너뜀: ${skipped}건`);
+
   if (isDryRun) {
-    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-split-files.ts`);
+    console.log(`\n[DRY RUN 완료] 실제 등록: npx tsx --env-file=apps/root/.env scripts/import-split-files.ts "<폴더>"`);
+    if (pool) await pool.end();
     process.exit(0);
   }
 
-  // ── 실제 DB 등록 ──
-  const pool = mysql.createPool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 3306,
-    database: process.env.DB_NAME || 'edenschool',
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    charset: 'utf8',
-    waitForConnections: true,
-    connectionLimit: 5,
-  });
+  if (!pool) {
+    console.error('\nDB 접속 정보가 없습니다. --env-file=apps/root/.env 를 붙여 실행하세요.');
+    process.exit(1);
+  }
 
-  // 기존 데이터 수 확인
-  const [countRows] = await pool.query<mysql.RowDataPacket[]>(
-    'SELECT COUNT(*) as cnt FROM split_file_meta_info'
-  );
-  console.log(`\n기존 DB 레코드: ${countRows[0].cnt}개`);
   console.log(`등록 시작...\n`);
-
   let success = 0;
   let failed = 0;
 
-  for (let i = 0; i < parsed.length; i++) {
-    const p = parsed[i];
+  for (let i = 0; i < toInsert.length; i++) {
+    const p = toInsert[i];
     try {
       const [metaResult] = await pool.query<ResultSetHeader>(
         `INSERT INTO split_file_meta_info
@@ -319,10 +364,11 @@ async function main() {
         `INSERT INTO split_file_content (meta_id, content, file_name, insert_time) VALUES (?,?,?,now())`,
         [metaId, content, p.fileName]
       );
+      existing.add(p.fileName); // 이번 실행 내 중복도 방지
 
       success++;
-      if ((i + 1) % 100 === 0 || i === parsed.length - 1) {
-        console.log(`진행: ${i + 1}/${parsed.length} (성공: ${success}, 실패: ${failed})`);
+      if ((i + 1) % 100 === 0 || i === toInsert.length - 1) {
+        console.log(`진행: ${i + 1}/${toInsert.length} (성공: ${success}, 실패: ${failed})`);
       }
     } catch (err: any) {
       failed++;
@@ -331,7 +377,7 @@ async function main() {
   }
 
   console.log(`\n=== 완료 ===`);
-  console.log(`성공: ${success}개, 실패: ${failed}개`);
+  console.log(`성공: ${success}개, 실패: ${failed}개, 중복 건너뜀: ${skipped}개`);
 
   await pool.end();
   process.exit(0);
