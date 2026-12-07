@@ -108,6 +108,7 @@ export default function PrivacyPage() {
             <tr><th>수탁자</th><th>위탁 업무</th></tr>
           </thead>
           <tbody>
+            <tr><td>메이크에듀</td><td>원생 정보·출결·수납 등 학원 관리 프로그램 운영 및 데이터 보관</td></tr>
             <tr><td>(주)스마일서브 알리고</td><td>문자(SMS·MMS) 및 인증번호 발송</td></tr>
             <tr><td>Oracle Corporation (오라클 클라우드)</td><td>홈페이지 서버 및 데이터베이스 운영</td></tr>
             <tr><td>Anthropic, PBC</td><td>글쓰기 답안의 AI 첨삭·분석 보조, 상담 문구 작성 보조</td></tr>
