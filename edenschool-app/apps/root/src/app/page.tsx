@@ -1,6 +1,5 @@
 import './about/about.css';
 import { AboutClient } from './about/AboutClient';
-import { AboutFooter } from './about/AboutFooter';
 import { AboutPageNav } from './about/AboutPageNav';
 import { getSiteUrl, SITE_NAME } from '@/lib/site';
 
@@ -253,7 +252,6 @@ export default async function HomePage() {
 
       <AboutPageNav current="start" />
 
-      <AboutFooter />
     </>
   );
 }

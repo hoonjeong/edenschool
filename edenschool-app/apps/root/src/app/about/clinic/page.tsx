@@ -1,6 +1,5 @@
 import '../about.css';
 import { AboutClient } from '../AboutClient';
-import { AboutFooter } from '../AboutFooter';
 import { AboutPageNav } from '../AboutPageNav';
 
 export const metadata = {
@@ -252,7 +251,6 @@ export default function ClinicPage() {
 
       <AboutPageNav current="clinic" />
 
-      <AboutFooter />
     </>
   );
 }

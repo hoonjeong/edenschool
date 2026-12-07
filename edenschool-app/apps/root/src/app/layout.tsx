@@ -6,6 +6,7 @@ import { Navbar } from '@/components/Navbar';
 import { BootstrapClient } from '@/components/BootstrapClient';
 import { SessionHeartbeatWrapper } from '@/components/SessionHeartbeatWrapper';
 import { PopupModal } from '@/components/PopupModal';
+import { SiteFooter } from '@/components/SiteFooter';
 import { SITE_URL } from '@/lib/site';
 
 export const metadata: Metadata = {
@@ -63,6 +64,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {!isPlain && <Navbar />}
         {!isPlain && isHome && <PopupModal />}
         {children}
+        {!isPlain && <SiteFooter />}
         {!isPlain && <SessionHeartbeatWrapper />}
         <BootstrapClient />
       </body>

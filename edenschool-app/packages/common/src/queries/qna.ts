@@ -3,7 +3,7 @@ import type { QnaPost, QnaComment } from '../types';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2';
 
 // 이름 마스킹: 홍길동 → 홍ㅇㅇ
-function maskName(name: string): string {
+export function maskName(name: string): string {
   if (!name) return '';
   if (name.length <= 1) return name;
   return name[0] + 'ㅇ'.repeat(name.length - 1);

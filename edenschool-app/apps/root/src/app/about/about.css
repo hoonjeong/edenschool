@@ -330,16 +330,6 @@ body.eden-about-page {
   display: block;
 }
 
-/* ===== About Page: Footer ===== */
-.about-footer {
-  width: 100%;
-  background-color: #333333;
-  color: white;
-  text-align: center;
-  font-size: 12pt;
-  padding: 16px;
-}
-
 /* ===== About Page: Closing Section ===== */
 .about-section .about-signature {
 

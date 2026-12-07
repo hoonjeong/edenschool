@@ -1623,3 +1623,23 @@ body.eden-body {
 .eden-post-body li.ql-indent-4 {
   padding-left: 13.5em;
 }
+
+/* ===== 사이트 공통 푸터 (SiteFooter) ===== */
+.eden-site-footer {
+  width: 100%;
+  margin-top: 48px;
+  padding: 24px 16px;
+  background-color: #333333;
+  color: #dddddd;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.7;
+  word-break: keep-all;
+}
+.eden-site-footer p { margin: 0 0 6px; }
+.eden-site-footer a { color: #ffffff; text-decoration: none; }
+.eden-site-footer a:hover { text-decoration: underline; }
+.eden-site-footer-links { margin-bottom: 10px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.eden-site-footer-privacy { font-weight: 700; color: #ffd54f !important; }
+.eden-site-footer-branches span { display: inline-block; margin: 0 6px; }
+.eden-site-footer-copy { color: #aaaaaa; font-size: 12px; }

@@ -1,6 +1,7 @@
 import pool from '../db';
 import type { PostInfo, Comment } from '../types';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2';
+import { maskName } from './qna';
 
 // 사이트맵용: 게시글 id + 제목 + 카테고리 + 날짜 (본문 제외, 경량)
 // 제목/카테고리는 slug URL(/board/{category}/{id}-{slug}) 조립에 필요하다.
@@ -78,7 +79,8 @@ export async function selectCommentList(postId: number): Promise<Comment[]> {
     `SELECT c.id, c.user_id as userId, c.text, s.name as writer, date_format(c.insert_time, "%Y-%m-%d") as date FROM comment c, student s, user_info u WHERE c.post_id=? AND u.id=c.user_id AND s.id=u.student_id`,
     [postId]
   );
-  return rows as Comment[];
+  // 게시판은 비로그인·검색엔진에도 공개되므로 학생 실명을 가린다(Q&A와 동일: 홍길동 → 홍ㅇㅇ)
+  return (rows as Comment[]).map((c) => ({ ...c, writer: maskName(c.writer ?? '') }));
 }
 
 // ROOT: insertComment
