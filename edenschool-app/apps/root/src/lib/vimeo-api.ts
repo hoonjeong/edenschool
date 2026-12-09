@@ -24,8 +24,6 @@ export interface VimeoDownloadOption {
   label: string; // 화면 표시용
   size: number | null; // bytes
   link: string;
-  /** Vimeo download 링크(첨부 다운로드 헤더 포함)면 true, 스트리밍용 files 링크면 false */
-  attachment: boolean;
 }
 
 export interface VimeoTextTrack {
@@ -76,13 +74,17 @@ function heightOf(f: RawFile): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** 다운로드 가능한 화질 목록 (높은 화질 우선) */
+/**
+ * 다운로드 가능한 화질 목록 (높은 화질 우선).
+ *
+ * Vimeo `download` 링크만 사용한다. 이 링크는 브라우저가 Vimeo 에서 직접 받으므로
+ * 오라클 서버 대역폭을 쓰지 않는다. 재생용 `files` 링크로 대체하면 영상 전체를
+ * 서버가 중계해야 하므로 일부러 쓰지 않는다(없으면 "다운로드 불가").
+ */
 export async function getVimeoDownloads(ref: VimeoRef): Promise<VimeoDownloadOption[]> {
-  const data = await vimeoGet<{ download?: RawFile[]; files?: RawFile[] }>(
-    `${videoPath(ref)}?fields=download,files`
-  );
+  const data = await vimeoGet<{ download?: RawFile[] }>(`${videoPath(ref)}?fields=download`);
 
-  const toOption = (f: RawFile, attachment: boolean): VimeoDownloadOption | null => {
+  const toOption = (f: RawFile): VimeoDownloadOption | null => {
     if (!f.link || !isVimeoHost(f.link)) return null;
     if (f.type && f.type !== 'video/mp4' && f.quality !== 'source') return null;
     const key = f.rendition || f.quality || 'video';
@@ -90,7 +92,7 @@ export async function getVimeoDownloads(ref: VimeoRef): Promise<VimeoDownloadOpt
       f.quality === 'source'
         ? '원본'
         : f.public_name || f.rendition || (f.height ? `${f.height}p` : f.quality || '영상');
-    return { key, label, size: f.size ?? null, link: f.link, attachment };
+    return { key, label, size: f.size ?? null, link: f.link };
   };
 
   const sortDesc = (list: RawFile[]) =>
@@ -98,15 +100,9 @@ export async function getVimeoDownloads(ref: VimeoRef): Promise<VimeoDownloadOpt
       a.quality === 'source' ? -1 : b.quality === 'source' ? 1 : heightOf(b) - heightOf(a)
     );
 
-  // download 필드(첨부 다운로드 링크)를 우선 사용, 없으면 files(mp4)로 대체
-  let opts = sortDesc(data.download ?? [])
-    .map((f) => toOption(f, true))
+  const opts = sortDesc(data.download ?? [])
+    .map(toOption)
     .filter((o): o is VimeoDownloadOption => !!o);
-  if (opts.length === 0) {
-    opts = sortDesc((data.files ?? []).filter((f) => f.type === 'video/mp4'))
-      .map((f) => toOption(f, false))
-      .filter((o): o is VimeoDownloadOption => !!o);
-  }
 
   // 같은 키 중복 제거
   const seen = new Set<string>();

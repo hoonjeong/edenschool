@@ -61,23 +61,8 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
       if (!opt || !isVimeoHost(opt.link)) {
         return new NextResponse('다운로드 가능한 영상 파일이 없습니다.', { status: 404 });
       }
-      // Vimeo download 링크는 자체적으로 첨부(attachment) 응답 → 바로 이동
-      if (opt.attachment) return NextResponse.redirect(opt.link, 302);
-
-      // files 링크는 브라우저에서 재생돼 버리므로 서버에서 첨부로 중계
-      const upstream = await fetch(opt.link, { cache: 'no-store' });
-      if (!upstream.ok || !upstream.body) {
-        return new NextResponse('영상 파일을 가져오지 못했습니다.', { status: 502 });
-      }
-      const headers = new Headers({
-        'Content-Type': 'video/mp4',
-        'Content-Disposition': attachmentHeader(`${baseName}_${opt.key}.mp4`),
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'no-store',
-      });
-      const len = upstream.headers.get('content-length');
-      if (len) headers.set('Content-Length', len);
-      return new Response(upstream.body, { headers });
+      // 브라우저가 Vimeo 에서 직접 받도록 이동만 시킨다 (서버는 영상 데이터를 중계하지 않음)
+      return NextResponse.redirect(opt.link, 302);
     }
 
     // ── 자막 다운로드 ──
