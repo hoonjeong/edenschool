@@ -6,6 +6,8 @@ import { selectFileInfoListById } from '@edenschool/common/queries/file';
 import { selectLectureViewLogsByLectureId } from '@edenschool/common/queries/lecture-view-log';
 import { selectQuestionListAdmin } from '@edenschool/common/queries/question';
 import QuestionAnswerList from './QuestionAnswerList';
+import VideoDownloadPanel from './VideoDownloadPanel';
+import { parseVimeoUrl } from '@/lib/vimeo';
 import { toId } from '@/lib/params';
 
 interface LectureRow {
@@ -65,6 +67,7 @@ export default async function LectureViewPage({
 
   // Extract Vimeo embed URL (only allow http/https)
   const vimeoUrl = lecture.url && /^https?:\/\//.test(lecture.url) ? lecture.url : '';
+  const canDownload = !!parseVimeoUrl(vimeoUrl);
 
   return (
     <div>
@@ -132,6 +135,7 @@ export default async function LectureViewPage({
               title="lecture-video"
             />
           </div>
+          {canDownload && <VideoDownloadPanel lectureId={lecture.id} />}
         </div>
       )}
 
